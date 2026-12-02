@@ -7,3 +7,4 @@ __pycache__/
 *.exe
 *.db*
 node_modules/
+graph_dump.json
