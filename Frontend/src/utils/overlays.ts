@@ -23,6 +23,7 @@ export interface OverlayInputs {
   pathSourceId: number | null;
   pathTargetId: number | null;
   pathResult: ShortestPathResponse | null;
+  fileFilter?: string;
 }
 
 const DEFAULT_EDGE_COLOR = '#475569';
@@ -150,6 +151,7 @@ export function applyAnalysisOverlay(
     pathSourceId,
     pathTargetId,
     pathResult,
+    fileFilter,
   } = input;
 
   // 1. SINGLE-NODE BLAST RADIUS
@@ -181,58 +183,50 @@ export function applyAnalysisOverlay(
     const hasAny =
       cycles.circular_dependency_count > 0 || cycles.self_recursive_count > 0;
 
-    if (!hasAny) {
-      return {
-        nodes: nodes.map((n) => ({
-          ...n,
-          data: { ...n.data, overlay: { kind: 'normal' } },
-        })),
-        edges: edges.map(resetEdge),
-      };
+    if (hasAny) {
+      const nodeToScc = new Map<number, number>();
+      cycles.circular_dependencies.forEach((group, idx) => {
+        for (const node of group.nodes) {
+          nodeToScc.set(node.id, idx + 1);
+        }
+      });
+      const selfRecSet = new Set(cycles.self_recursive_nodes.map((n) => n.id));
+
+      const styledNodes = nodes.map((n) => {
+        const id = n.data.symbol.id;
+        const sccNum = nodeToScc.get(id);
+        let overlay: NodeOverlay;
+
+        if (sccNum !== undefined) {
+          overlay = { kind: 'cycle', badge: `CYCLE #${sccNum}` };
+        } else if (selfRecSet.has(id)) {
+          overlay = { kind: 'self-recursive', badge: 'SELF-REC' };
+        } else {
+          overlay = { kind: 'dimmed' };
+        }
+
+        return { ...n, data: { ...n.data, overlay } };
+      });
+
+      const styledEdges = edges.map((e) => {
+        const callerId = Number(e.source);
+        const calleeId = Number(e.target);
+
+        if (callerId === calleeId && selfRecSet.has(callerId)) {
+          return highlightEdge(e, '#a78bfa', 2.5);
+        }
+
+        const sccCaller = nodeToScc.get(callerId);
+        const sccCallee = nodeToScc.get(calleeId);
+        if (sccCaller !== undefined && sccCaller === sccCallee) {
+          return highlightEdge(e, '#f43f5e', 2.6);
+        }
+
+        return dimEdge(e);
+      });
+
+      return { nodes: styledNodes, edges: styledEdges };
     }
-
-    const nodeToScc = new Map<number, number>();
-    cycles.circular_dependencies.forEach((group, idx) => {
-      for (const node of group.nodes) {
-        nodeToScc.set(node.id, idx + 1);
-      }
-    });
-    const selfRecSet = new Set(cycles.self_recursive_nodes.map((n) => n.id));
-
-    const styledNodes = nodes.map((n) => {
-      const id = n.data.symbol.id;
-      const sccNum = nodeToScc.get(id);
-      let overlay: NodeOverlay;
-
-      if (sccNum !== undefined) {
-        overlay = { kind: 'cycle', badge: `CYCLE #${sccNum}` };
-      } else if (selfRecSet.has(id)) {
-        overlay = { kind: 'self-recursive', badge: 'SELF-REC' };
-      } else {
-        overlay = { kind: 'dimmed' };
-      }
-
-      return { ...n, data: { ...n.data, overlay } };
-    });
-
-    const styledEdges = edges.map((e) => {
-      const callerId = Number(e.source);
-      const calleeId = Number(e.target);
-
-      if (callerId === calleeId && selfRecSet.has(callerId)) {
-        return highlightEdge(e, '#a78bfa', 2.5);
-      }
-
-      const sccCaller = nodeToScc.get(callerId);
-      const sccCallee = nodeToScc.get(calleeId);
-      if (sccCaller !== undefined && sccCaller === sccCallee) {
-        return highlightEdge(e, '#f43f5e', 2.6);
-      }
-
-      return dimEdge(e);
-    });
-
-    return { nodes: styledNodes, edges: styledEdges };
   }
 
   // 4. SHORTEST CALL-PATH TRACER
@@ -278,6 +272,32 @@ export function applyAnalysisOverlay(
     });
 
     return { nodes: styledNodes, edges: styledEdges };
+  }
+
+  // 5. FILE SCOPE FILTER
+  if (fileFilter) {
+    const matchingIds = new Set(
+      nodes
+        .filter((n) => n.data.symbol.file_path === fileFilter)
+        .map((n) => n.data.symbol.id)
+    );
+
+    return {
+      nodes: nodes.map((n) => ({
+        ...n,
+        data: {
+          ...n.data,
+          overlay: matchingIds.has(n.data.symbol.id)
+            ? { kind: 'normal' }
+            : { kind: 'dimmed' },
+        },
+      })),
+      edges: edges.map((e) => {
+        const srcHit = matchingIds.has(Number(e.source));
+        const dstHit = matchingIds.has(Number(e.target));
+        return srcHit || dstHit ? resetEdge(e) : dimEdge(e);
+      }),
+    };
   }
 
   return {

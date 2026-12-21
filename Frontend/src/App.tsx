@@ -6,14 +6,17 @@ import {
   Controls,
   MiniMap,
   ReactFlow,
+  ReactFlowProvider,
   useEdgesState,
   useNodesState,
+  useReactFlow,
 } from "@xyflow/react";
 import type { Edge, NodeMouseHandler } from "@xyflow/react";
 import {
   ArrowDownUp,
   ArrowLeftRight,
   Cpu,
+  Flame,
   FolderGit2,
   GitPullRequest,
   Loader2,
@@ -27,6 +30,9 @@ import {
 
 import { api } from "./api/client";
 import { AnalysisHud } from "./components/AnalysisHud";
+import { CodeDrawer } from "./components/CodeDrawer";
+import { HotspotsPanel } from "./components/HotspotsPanel";
+import { SearchBar } from "./components/SearchBar";
 import { SymbolNode } from "./components/SymbolNode";
 import type {
   LayoutDirection,
@@ -37,7 +43,10 @@ import type {
   BlastRadiusResponse,
   CycleReportResponse,
   DiffBlastResponse,
+  GraphNodeOut,
   GraphPayload,
+  HotspotItem,
+  HotspotsResponse,
   RepoSummary,
   ShortestPathResponse,
 } from "./types/api";
@@ -52,7 +61,9 @@ interface LatencyTelemetry {
   us: number;
 }
 
-export default function App() {
+function CodeNexusWorkspace() {
+  const { fitView } = useReactFlow();
+
   const [repos, setRepos] = useState<RepoSummary[]>([]);
   const [selectedRepoId, setSelectedRepoId] = useState<number | null>(null);
   const [graphVersion, setGraphVersion] = useState(0);
@@ -88,6 +99,16 @@ export default function App() {
     null,
   );
 
+  // Day 3: Search, Hotspots Leaderboard & Source Code Drawer
+  const [fileFilter, setFileFilter] = useState("");
+  const [hotspotsOpen, setHotspotsOpen] = useState(false);
+  const [hotspotsSortBy, setHotspotsSortBy] = useState<"risk" | "fan_in">(
+    "risk",
+  );
+  const [hotspots, setHotspots] = useState<HotspotsResponse | null>(null);
+  const [loadingHotspots, setLoadingHotspots] = useState(false);
+  const [inspectedNodeId, setInspectedNodeId] = useState<number | null>(null);
+
   const [telemetry, setTelemetry] = useState<LatencyTelemetry | null>(null);
 
   const resetOverlays = useCallback(() => {
@@ -99,8 +120,45 @@ export default function App() {
     setPathSourceId(null);
     setPathTargetId(null);
     setPathResult(null);
+    setFileFilter("");
+    setHotspots(null);
+    setInspectedNodeId(null);
     setTelemetry(null);
   }, []);
+
+  const focusNode = useCallback(
+    (nodeId: number) => {
+      void fitView({
+        nodes: [{ id: String(nodeId) }],
+        duration: 450,
+        padding: 1.4,
+        maxZoom: 1.25,
+      });
+    },
+    [fitView],
+  );
+
+  const focusFile = useCallback(
+    (filePath: string) => {
+      if (!graphPayload) return;
+      if (!filePath) {
+        void fitView({ duration: 400, padding: 0.2 });
+        return;
+      }
+      const matching = graphPayload.nodes
+        .filter((n) => n.file_path === filePath)
+        .map((n) => ({ id: String(n.id) }));
+      if (matching.length > 0) {
+        void fitView({
+          nodes: matching,
+          duration: 450,
+          padding: 0.35,
+          maxZoom: 1.15,
+        });
+      }
+    },
+    [graphPayload, fitView],
+  );
 
   const loadRepos = useCallback(async (preferredId?: number) => {
     try {
@@ -204,6 +262,25 @@ export default function App() {
     [],
   );
 
+  const runHotspotsQuery = useCallback(
+    async (repoId: number, sortBy: "risk" | "fan_in") => {
+      try {
+        setError(null);
+        setLoadingHotspots(true);
+        const res = await api.getHotspots(repoId, 15, sortBy);
+        setHotspots(res);
+        setTelemetry({ label: "Hotspots", us: res.query_time_us });
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Failed to load hotspots",
+        );
+      } finally {
+        setLoadingHotspots(false);
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     if (mode === "cycles" && selectedRepoId !== null && !cycles && !error) {
       void runCyclesQuery(selectedRepoId);
@@ -231,6 +308,26 @@ export default function App() {
     diffBaseRef,
     diffMaxDepth,
     runDiffBlastQuery,
+  ]);
+
+  useEffect(() => {
+    if (
+      hotspotsOpen &&
+      selectedRepoId !== null &&
+      !loadingGraph &&
+      !hotspots &&
+      !loadingHotspots
+    ) {
+      void runHotspotsQuery(selectedRepoId, hotspotsSortBy);
+    }
+  }, [
+    hotspotsOpen,
+    selectedRepoId,
+    loadingGraph,
+    hotspots,
+    loadingHotspots,
+    hotspotsSortBy,
+    runHotspotsQuery,
   ]);
 
   const activeRippleAffected = useMemo(() => {
@@ -264,6 +361,10 @@ export default function App() {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
+      if (inspectedNodeId !== null) {
+        setInspectedNodeId(null);
+        return;
+      }
       if (mode === "blast") {
         setBlast(null);
         setWaveStep(null);
@@ -279,7 +380,7 @@ export default function App() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mode]);
+  }, [mode, inspectedNodeId]);
 
   const runBlastQuery = useCallback(
     async (repoId: number, nodeId: number, depth: number) => {
@@ -347,6 +448,15 @@ export default function App() {
     ],
   );
 
+  const handleNodeDoubleClick: NodeMouseHandler<SymbolFlowNode> = useCallback(
+    (_event, node) => {
+      const nodeId = node.data.symbol.id;
+      setInspectedNodeId(nodeId);
+      focusNode(nodeId);
+    },
+    [focusNode],
+  );
+
   const handleBlastDepthChange = useCallback(
     (nextDepth: number) => {
       setBlastMaxDepth(nextDepth);
@@ -383,6 +493,70 @@ export default function App() {
     void runPathQuery(selectedRepoId, nextSrc, nextDst);
   }, [selectedRepoId, pathSourceId, pathTargetId, runPathQuery]);
 
+  const handleSearchSelect = useCallback(
+    (node: GraphNodeOut) => {
+      setInspectedNodeId(node.id);
+      focusNode(node.id);
+    },
+    [focusNode],
+  );
+
+  const handleFileFilterChange = useCallback(
+    (nextFile: string) => {
+      setFileFilter(nextFile);
+      focusFile(nextFile);
+    },
+    [focusFile],
+  );
+
+  const handleHotspotSortChange = useCallback(
+    (nextSort: "risk" | "fan_in") => {
+      setHotspotsSortBy(nextSort);
+      if (selectedRepoId !== null) {
+        void runHotspotsQuery(selectedRepoId, nextSort);
+      }
+    },
+    [selectedRepoId, runHotspotsQuery],
+  );
+
+  const handleSimulateNodeRipple = useCallback(
+    (nodeId: number) => {
+      if (selectedRepoId === null) return;
+      setMode("blast");
+      setInspectedNodeId(null);
+      focusNode(nodeId);
+      void runBlastQuery(selectedRepoId, nodeId, blastMaxDepth);
+    },
+    [selectedRepoId, blastMaxDepth, focusNode, runBlastQuery],
+  );
+
+  const handleHotspotSimulate = useCallback(
+    (item: HotspotItem) => {
+      handleSimulateNodeRipple(item.node.id);
+    },
+    [handleSimulateNodeRipple],
+  );
+
+  const handleHotspotInspect = useCallback(
+    (item: HotspotItem) => {
+      setInspectedNodeId(item.node.id);
+      focusNode(item.node.id);
+    },
+    [focusNode],
+  );
+
+  const handleStartPathFromNode = useCallback(
+    (nodeId: number) => {
+      setMode("path");
+      setPathSourceId(nodeId);
+      setPathTargetId(null);
+      setPathResult(null);
+      setInspectedNodeId(null);
+      focusNode(nodeId);
+    },
+    [focusNode],
+  );
+
   async function handleIndexSubmit(e: FormEvent) {
     e.preventDefault();
     const trimmed = repoPathInput.trim();
@@ -415,6 +589,7 @@ export default function App() {
         pathSourceId,
         pathTargetId,
         pathResult,
+        fileFilter,
       }),
     [
       nodes,
@@ -427,16 +602,20 @@ export default function App() {
       pathSourceId,
       pathTargetId,
       pathResult,
+      fileFilter,
     ],
   );
 
   const nodeLookup = useMemo(() => {
-    const map = new Map<number, GraphPayload["nodes"][number]>();
+    const map = new Map<number, GraphNodeOut>();
     if (graphPayload) {
       for (const n of graphPayload.nodes) map.set(n.id, n);
     }
     return map;
   }, [graphPayload]);
+
+  const inspectedNode =
+    inspectedNodeId !== null ? (nodeLookup.get(inspectedNodeId) ?? null) : null;
 
   const switchMode = (nextMode: AnalysisMode) => {
     setMode(nextMode);
@@ -557,6 +736,21 @@ export default function App() {
               Trace Path
             </button>
           </div>
+
+          <button
+            type="button"
+            disabled={selectedRepoId === null}
+            onClick={() => setHotspotsOpen((prev) => !prev)}
+            className={[
+              "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-40",
+              hotspotsOpen
+                ? "border-orange-400/55 bg-orange-500/20 text-orange-200 shadow-[0_0_14px_rgba(249,115,22,0.2)]"
+                : "border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-orange-400/45 hover:text-orange-200",
+            ].join(" ")}
+          >
+            <Flame className="h-3.5 w-3.5" />
+            Hotspots
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -610,7 +804,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="relative flex-1">
+      <main className="relative flex-1 overflow-hidden">
         {loadingGraph && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px]">
             <div className="flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-900/90 px-4 py-2.5 text-xs text-cyan-200">
@@ -620,28 +814,53 @@ export default function App() {
           </div>
         )}
 
+        {/* Top-Left Telemetry + Fuzzy Search & File Filter */}
         {graphPayload && (
-          <div className="pointer-events-none absolute left-4 top-3 z-10 flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-3 rounded-lg border border-slate-800/90 bg-slate-900/75 px-3 py-1.5 font-mono text-[11px] text-slate-300 backdrop-blur-md">
-              <span>{graphPayload.repo.files_parsed} files</span>
-              <span className="text-slate-600">•</span>
-              <span className="text-cyan-300">{nodes.length} symbols</span>
-              <span className="text-slate-600">•</span>
-              <span className="text-violet-300">{edges.length} call edges</span>
-            </div>
-
-            {telemetry && (
-              <div className="flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-950/70 px-2.5 py-1.5 font-mono text-[11px] text-emerald-200 shadow-[0_0_16px_rgba(52,211,153,0.18)] backdrop-blur-md">
-                <Zap className="h-3.5 w-3.5 text-emerald-400" />
-                <span>C++20 CSR · {telemetry.label}:</span>
-                <span className="font-bold text-emerald-100">
-                  {telemetry.us.toFixed(1)} µs
+          <div className="pointer-events-none absolute left-4 top-3 z-20 flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-3 rounded-lg border border-slate-800/90 bg-slate-900/80 px-3 py-1.5 font-mono text-[11px] text-slate-300 backdrop-blur-md">
+                <span>{graphPayload.repo.files_parsed} files</span>
+                <span className="text-slate-600">•</span>
+                <span className="text-cyan-300">{nodes.length} symbols</span>
+                <span className="text-slate-600">•</span>
+                <span className="text-violet-300">
+                  {edges.length} call edges
                 </span>
               </div>
-            )}
+
+              {telemetry && (
+                <div className="flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-950/75 px-2.5 py-1.5 font-mono text-[11px] text-emerald-200 shadow-[0_0_16px_rgba(52,211,153,0.18)] backdrop-blur-md">
+                  <Zap className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>C++20 CSR · {telemetry.label}:</span>
+                  <span className="font-bold text-emerald-100">
+                    {telemetry.us.toFixed(1)} µs
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <SearchBar
+              nodes={graphPayload.nodes}
+              fileFilter={fileFilter}
+              onFileFilterChange={handleFileFilterChange}
+              onSelectSymbol={handleSearchSelect}
+            />
           </div>
         )}
 
+        {/* Left Hotspots Leaderboard */}
+        <HotspotsPanel
+          open={hotspotsOpen}
+          loading={loadingHotspots}
+          data={hotspots}
+          sortBy={hotspotsSortBy}
+          onSortByChange={handleHotspotSortChange}
+          onClose={() => setHotspotsOpen(false)}
+          onSimulateRipple={handleHotspotSimulate}
+          onInspectCode={handleHotspotInspect}
+        />
+
+        {/* Right Analysis HUD */}
         {graphPayload && (
           <AnalysisHud
             repoName={graphPayload.repo.name}
@@ -687,6 +906,29 @@ export default function App() {
           />
         )}
 
+        {/* Right Slide-Over Source Code & Churn Inspector Drawer */}
+        <CodeDrawer
+          repoId={selectedRepoId}
+          node={inspectedNode}
+          edges={graphPayload?.edges ?? []}
+          nodeLookup={nodeLookup}
+          onClose={() => setInspectedNodeId(null)}
+          onSelectNode={(id) => {
+            setInspectedNodeId(id);
+            focusNode(id);
+          }}
+          onFocusNode={focusNode}
+          onSimulateRipple={handleSimulateNodeRipple}
+          onStartPathTrace={handleStartPathFromNode}
+        />
+
+        {/* Subtle Interaction Hint */}
+        {graphPayload && nodes.length > 0 && (
+          <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-slate-800/80 bg-slate-950/75 px-3 py-1 font-mono text-[10px] text-slate-400 backdrop-blur-md">
+            Click node: analyze · Double-click: inspect code · Ctrl+K: search
+          </div>
+        )}
+
         {nodes.length === 0 && !loadingGraph ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
             <p className="text-sm font-medium text-slate-300">
@@ -706,6 +948,7 @@ export default function App() {
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onNodeClick={handleNodeClick}
+            onNodeDoubleClick={handleNodeDoubleClick}
             fitView
             fitViewOptions={{ padding: 0.2 }}
             minZoom={0.1}
@@ -731,5 +974,13 @@ export default function App() {
         )}
       </main>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ReactFlowProvider>
+      <CodeNexusWorkspace />
+    </ReactFlowProvider>
   );
 }
