@@ -79,6 +79,13 @@ PYBIND11_MODULE(codenexus_engine, m) {
             "Reverse-CSR BFS returning all transitive callers and hop depths."
         )
         .def(
+            "compute_multi_blast_radius",
+            &codenexus::GraphEngine::compute_multi_blast_radius,
+            py::arg("target_ids"),
+            py::arg("max_depth") = -1,
+            "Multi-source Reverse BFS from multiple modified symbols"
+        )
+        .def(
             "find_dependency_cycles",
             &GraphEngine::find_dependency_cycles,
             py::call_guard<py::gil_scoped_release>(),

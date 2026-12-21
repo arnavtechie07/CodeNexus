@@ -136,6 +136,52 @@ ImpactResult GraphEngine::compute_blast_radius(int target_id, int max_depth) con
 
     return result;
 }
+ImpactResult GraphEngine::compute_multi_blast_radius(
+    const std::vector<int>& target_ids,
+    int max_depth
+) const {
+    for (int tid : target_ids) {
+        validate_node(tid);
+    }
+
+    ImpactResult result;
+    if (target_ids.empty() || max_depth == 0) {
+        return result;
+    }
+
+    std::vector<int> dist(num_nodes_, -1);
+    std::vector<int> queue;
+    queue.reserve(num_nodes_);
+
+    
+    for (int tid : target_ids) {
+        if (dist[tid] == -1) {
+            dist[tid] = 0;
+            queue.push_back(tid);
+        }
+    }
+
+    std::size_t head = 0;
+    while (head < queue.size()) {
+        int u = queue[head++];
+        int next_depth = dist[u] + 1;
+        if (max_depth >= 0 && next_depth > max_depth) {
+            continue;
+        }
+
+        for (int i = rev_ptr_[u]; i < rev_ptr_[u + 1]; ++i) {
+            int caller = rev_adj_[i];
+            if (dist[caller] == -1) {
+                dist[caller] = next_depth;
+                queue.push_back(caller);
+                result.affected_nodes.push_back(caller);
+                result.depths.push_back(next_depth);
+            }
+        }
+    }
+
+    return result;
+}
 
 CycleReport GraphEngine::find_dependency_cycles() const {
     CycleReport report;

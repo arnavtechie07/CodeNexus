@@ -8,12 +8,14 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from Backend.api.engine_manager import EngineManager, LoadedRepo
+from Backend.git_diff_analyzer import get_git_diff_ranges, map_diff_to_symbol_ids
 from Backend.api.schemas import (
     AffectedNodeItem,
     BlastRadiusResponse,
     CodeSnippetResponse,
     CycleGroup,
     CycleReportResponse,
+    DiffBlastResponse,
     GraphEdgeOut,
     GraphNodeOut,
     GraphPayload,
@@ -161,7 +163,65 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             affected=affected,
             query_time_us=query_us,
         )
+    @app.get("/api/repos/{repo_id}/diff-blast", response_model=DiffBlastResponse)
+    def get_diff_blast_radius(
+        repo_id: int,
+        base_ref: str = Query("HEAD", min_length=1, max_length=128),
+        max_depth: int = Query(-1, ge=-1, description="-1 for unlimited depth, 0 for none"),
+    ) -> DiffBlastResponse:
+        loaded = _require_loaded(manager, repo_id)
 
+        repo_meta = getattr(loaded, "repo", None)
+        if isinstance(repo_meta, dict) and "repo_path" in repo_meta:
+            repo_path = repo_meta["repo_path"]
+        else:
+            repo_path = getattr(loaded, "repo_path", None) or getattr(repo_meta, "repo_path", "")
+
+        try:
+            diff = get_git_diff_ranges(repo_path, base_ref=base_ref)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        nodes_iter = (
+            loaded.nodes.values()
+            if isinstance(loaded.nodes, dict)
+            else loaded.nodes
+        )
+        modified_ids = map_diff_to_symbol_ids(nodes_iter, diff.changed_ranges)
+
+        if not modified_ids:
+            return DiffBlastResponse(
+                repo_id=repo_id,
+                base_ref=diff.base_ref,
+                changed_files=diff.changed_files,
+                modified_symbols=[],
+                max_depth=max_depth,
+                total_affected=0,
+                affected=[],
+                query_time_us=0.0,
+            )
+
+        t0 = time.perf_counter()
+        impact = loaded.engine.compute_multi_blast_radius(modified_ids, max_depth)
+        query_us = round((time.perf_counter() - t0) * 1_000_000, 2)
+
+        modified_symbols = [NodeSummary(**loaded.nodes[nid]) for nid in modified_ids]
+        affected = [
+            AffectedNodeItem(node=NodeSummary(**loaded.nodes[nid]), depth=d)
+            for nid, d in zip(impact.affected_nodes, impact.depths)
+        ]
+
+        return DiffBlastResponse(
+            repo_id=repo_id,
+            base_ref=diff.base_ref,
+            changed_files=diff.changed_files,
+            modified_symbols=modified_symbols,
+            max_depth=max_depth,
+            total_affected=len(affected),
+            affected=affected,
+            query_time_us=query_us,
+        )
+    
     @app.get("/api/repos/{repo_id}/cycles", response_model=CycleReportResponse)
     def get_cycles(repo_id: int) -> CycleReportResponse:
         loaded = _require_loaded(manager, repo_id)

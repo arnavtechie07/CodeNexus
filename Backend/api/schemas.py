@@ -109,3 +109,13 @@ class CodeSnippetResponse(BaseModel):
     snippet_start_line: int
     snippet_end_line: int
     code: str
+
+class DiffBlastResponse(BaseModel):
+    repo_id: int
+    base_ref: str
+    changed_files: list[str]
+    modified_symbols: list[NodeSummary]
+    max_depth: int
+    total_affected: int
+    affected: list[AffectedNodeItem]
+    query_time_us: float

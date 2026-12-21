@@ -103,3 +103,14 @@ export interface CodeSnippetResponse {
   snippet_end_line: number;
   code: string;
 }
+
+export interface DiffBlastResponse {
+  repo_id: number;
+  base_ref: string;
+  changed_files: string[];
+  modified_symbols: NodeSummary[];
+  max_depth: number;
+  total_affected: number;
+  affected: AffectedNodeItem[];
+  query_time_us: number;
+}

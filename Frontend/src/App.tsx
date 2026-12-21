@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -8,13 +8,14 @@ import {
   ReactFlow,
   useEdgesState,
   useNodesState,
-} from '@xyflow/react';
-import type { Edge, NodeMouseHandler } from '@xyflow/react';
+} from "@xyflow/react";
+import type { Edge, NodeMouseHandler } from "@xyflow/react";
 import {
   ArrowDownUp,
   ArrowLeftRight,
   Cpu,
   FolderGit2,
+  GitPullRequest,
   Loader2,
   Plus,
   Radio,
@@ -22,31 +23,28 @@ import {
   Repeat,
   Route,
   Zap,
-} from 'lucide-react';
+} from "lucide-react";
 
-import { api } from './api/client';
-import { AnalysisHud } from './components/AnalysisHud';
-import { SymbolNode } from './components/SymbolNode';
+import { api } from "./api/client";
+import { AnalysisHud } from "./components/AnalysisHud";
+import { SymbolNode } from "./components/SymbolNode";
 import type {
   LayoutDirection,
   SymbolFlowNode,
   SymbolNodeData,
-} from './components/SymbolNode';
+} from "./components/SymbolNode";
 import type {
   BlastRadiusResponse,
   CycleReportResponse,
+  DiffBlastResponse,
   GraphPayload,
   RepoSummary,
   ShortestPathResponse,
-} from './types/api';
-import { buildLayoutedGraph } from './utils/layout';
-import {
-  applyAnalysisOverlay,
-  getMiniMapNodeColor,
-} from './utils/overlays';
-import type { AnalysisMode } from './utils/overlays';
+} from "./types/api";
+import { buildLayoutedGraph } from "./utils/layout";
+import { applyAnalysisOverlay, getMiniMapNodeColor } from "./utils/overlays";
+import type { AnalysisMode } from "./utils/overlays";
 
-// Defined outside component so React Flow preserves node instances across renders
 const nodeTypes = { symbol: SymbolNode };
 
 interface LatencyTelemetry {
@@ -57,21 +55,28 @@ interface LatencyTelemetry {
 export default function App() {
   const [repos, setRepos] = useState<RepoSummary[]>([]);
   const [selectedRepoId, setSelectedRepoId] = useState<number | null>(null);
+  const [graphVersion, setGraphVersion] = useState(0);
   const [graphPayload, setGraphPayload] = useState<GraphPayload | null>(null);
-  const [direction, setDirection] = useState<LayoutDirection>('TB');
+  const [direction, setDirection] = useState<LayoutDirection>("TB");
 
   const [nodes, setNodes, onNodesChange] = useNodesState<SymbolFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
-  const [repoPathInput, setRepoPathInput] = useState('');
+  const [repoPathInput, setRepoPathInput] = useState("");
   const [indexing, setIndexing] = useState(false);
   const [loadingGraph, setLoadingGraph] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Day 2 Analysis Overlays
-  const [mode, setMode] = useState<AnalysisMode>('blast');
+  // Analysis Overlays
+  const [mode, setMode] = useState<AnalysisMode>("blast");
   const [blast, setBlast] = useState<BlastRadiusResponse | null>(null);
   const [blastMaxDepth, setBlastMaxDepth] = useState<number>(-1);
+
+  const [diffBlast, setDiffBlast] = useState<DiffBlastResponse | null>(null);
+  const [diffBaseRef, setDiffBaseRef] = useState<string>("HEAD");
+  const [diffMaxDepth, setDiffMaxDepth] = useState<number>(-1);
+  const [loadingDiff, setLoadingDiff] = useState(false);
+
   const [waveStep, setWaveStep] = useState<number | null>(null);
   const [isPlayingWave, setIsPlayingWave] = useState(false);
 
@@ -79,12 +84,15 @@ export default function App() {
 
   const [pathSourceId, setPathSourceId] = useState<number | null>(null);
   const [pathTargetId, setPathTargetId] = useState<number | null>(null);
-  const [pathResult, setPathResult] = useState<ShortestPathResponse | null>(null);
+  const [pathResult, setPathResult] = useState<ShortestPathResponse | null>(
+    null,
+  );
 
   const [telemetry, setTelemetry] = useState<LatencyTelemetry | null>(null);
 
   const resetOverlays = useCallback(() => {
     setBlast(null);
+    setDiffBlast(null);
     setWaveStep(null);
     setIsPlayingWave(false);
     setCycles(null);
@@ -103,7 +111,7 @@ export default function App() {
         setSelectedRepoId(preferredId);
       } else if (list.length > 0) {
         setSelectedRepoId((curr) =>
-          curr !== null && list.some((r) => r.id === curr) ? curr : list[0].id
+          curr !== null && list.some((r) => r.id === curr) ? curr : list[0].id,
         );
       } else {
         setSelectedRepoId(null);
@@ -113,7 +121,7 @@ export default function App() {
       setError(
         err instanceof Error
           ? `Backend unreachable (${err.message}). Start Uvicorn on port 8000.`
-          : 'Failed to connect to CodeNexus API.'
+          : "Failed to connect to CodeNexus API.",
       );
     }
   }, []);
@@ -122,7 +130,6 @@ export default function App() {
     void loadRepos();
   }, [loadRepos]);
 
-  // Load graph when active repo changes
   useEffect(() => {
     resetOverlays();
     if (selectedRepoId === null) {
@@ -143,7 +150,7 @@ export default function App() {
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Failed to load graph');
+        setError(err instanceof Error ? err.message : "Failed to load graph");
       })
       .finally(() => {
         if (!cancelled) setLoadingGraph(false);
@@ -152,9 +159,8 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedRepoId, resetOverlays, setNodes, setEdges]);
+  }, [selectedRepoId, graphVersion, resetOverlays, setNodes, setEdges]);
 
-  // Run Dagre auto-layout ONLY when graph data or TB/LR direction changes
   useEffect(() => {
     if (!graphPayload) return;
     const layouted = buildLayoutedGraph(graphPayload, direction);
@@ -162,35 +168,84 @@ export default function App() {
     setEdges(layouted.edges);
   }, [graphPayload, direction, setNodes, setEdges]);
 
-  // Fetch cycles automatically when entering Cycles mode
   const runCyclesQuery = useCallback(async (repoId: number) => {
     try {
       setError(null);
       const report = await api.getCycles(repoId);
       setCycles(report);
-      setTelemetry({ label: 'Tarjan SCC', us: report.query_time_us });
+      setTelemetry({ label: "Tarjan SCC", us: report.query_time_us });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to compute cycles');
+      setError(err instanceof Error ? err.message : "Failed to compute cycles");
     }
   }, []);
 
-  useEffect(() => {
-    if (mode === 'cycles' && selectedRepoId !== null && !cycles) {
-      void runCyclesQuery(selectedRepoId);
-    }
-  }, [mode, selectedRepoId, cycles, runCyclesQuery]);
+  const runDiffBlastQuery = useCallback(
+    async (repoId: number, baseRef: string, maxDepth: number) => {
+      try {
+        setError(null);
+        setLoadingDiff(true);
+        setIsPlayingWave(false);
+        setWaveStep(null);
+        setDiffBaseRef(baseRef);
+        setDiffMaxDepth(maxDepth);
 
-  // Wave-by-wave ripple playback timer
-  const maxObservedDepth = useMemo(
-    () =>
-      blast
-        ? blast.affected.reduce((m, item) => Math.max(m, item.depth), 0)
-        : 0,
-    [blast]
+        const res = await api.getDiffBlast(repoId, baseRef, maxDepth);
+        setDiffBlast(res);
+        setTelemetry({ label: "Multi-Source BFS", us: res.query_time_us });
+      } catch (err) {
+        setDiffBlast(null);
+        setError(
+          err instanceof Error ? err.message : "Failed to analyze git diff",
+        );
+      } finally {
+        setLoadingDiff(false);
+      }
+    },
+    [],
   );
 
   useEffect(() => {
-    if (!isPlayingWave || !blast || maxObservedDepth === 0) return;
+    if (mode === "cycles" && selectedRepoId !== null && !cycles && !error) {
+      void runCyclesQuery(selectedRepoId);
+    }
+  }, [mode, selectedRepoId, cycles, error, runCyclesQuery]);
+
+  useEffect(() => {
+    if (
+      mode === "diff" &&
+      selectedRepoId !== null &&
+      !loadingGraph &&
+      !diffBlast &&
+      !loadingDiff &&
+      !error
+    ) {
+      void runDiffBlastQuery(selectedRepoId, diffBaseRef, diffMaxDepth);
+    }
+  }, [
+    mode,
+    selectedRepoId,
+    loadingGraph,
+    diffBlast,
+    loadingDiff,
+    error,
+    diffBaseRef,
+    diffMaxDepth,
+    runDiffBlastQuery,
+  ]);
+
+  const activeRippleAffected = useMemo(() => {
+    if (mode === "blast" && blast) return blast.affected;
+    if (mode === "diff" && diffBlast) return diffBlast.affected;
+    return [];
+  }, [mode, blast, diffBlast]);
+
+  const maxObservedDepth = useMemo(
+    () => activeRippleAffected.reduce((m, item) => Math.max(m, item.depth), 0),
+    [activeRippleAffected],
+  );
+
+  useEffect(() => {
+    if (!isPlayingWave || maxObservedDepth === 0) return;
 
     const timerId = window.setInterval(() => {
       setWaveStep((prev) => {
@@ -204,24 +259,26 @@ export default function App() {
     }, 550);
 
     return () => window.clearInterval(timerId);
-  }, [isPlayingWave, blast, maxObservedDepth]);
+  }, [isPlayingWave, maxObservedDepth]);
 
-  // Escape key clears active overlay selection
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key !== 'Escape') return;
-      if (mode === 'blast') {
+      if (e.key !== "Escape") return;
+      if (mode === "blast") {
         setBlast(null);
         setWaveStep(null);
         setIsPlayingWave(false);
-      } else if (mode === 'path') {
+      } else if (mode === "diff") {
+        setWaveStep(null);
+        setIsPlayingWave(false);
+      } else if (mode === "path") {
         setPathSourceId(null);
         setPathTargetId(null);
         setPathResult(null);
       }
     }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [mode]);
 
   const runBlastQuery = useCallback(
@@ -232,14 +289,14 @@ export default function App() {
         setWaveStep(null);
         const res = await api.getBlastRadius(repoId, nodeId, depth);
         setBlast(res);
-        setTelemetry({ label: 'Reverse BFS', us: res.query_time_us });
+        setTelemetry({ label: "Reverse BFS", us: res.query_time_us });
       } catch (err) {
         setError(
-          err instanceof Error ? err.message : 'Failed to compute blast radius'
+          err instanceof Error ? err.message : "Failed to compute blast radius",
         );
       }
     },
-    []
+    [],
   );
 
   const runPathQuery = useCallback(
@@ -248,14 +305,14 @@ export default function App() {
         setError(null);
         const res = await api.getShortestPath(repoId, src, dst);
         setPathResult(res);
-        setTelemetry({ label: 'Shortest Path', us: res.query_time_us });
+        setTelemetry({ label: "Shortest Path", us: res.query_time_us });
       } catch (err) {
         setError(
-          err instanceof Error ? err.message : 'Failed to trace shortest path'
+          err instanceof Error ? err.message : "Failed to trace shortest path",
         );
       }
     },
-    []
+    [],
   );
 
   const handleNodeClick: NodeMouseHandler<SymbolFlowNode> = useCallback(
@@ -263,12 +320,12 @@ export default function App() {
       if (selectedRepoId === null) return;
       const nodeId = node.data.symbol.id;
 
-      if (mode === 'blast') {
+      if (mode === "blast") {
         void runBlastQuery(selectedRepoId, nodeId, blastMaxDepth);
         return;
       }
 
-      if (mode === 'path') {
+      if (mode === "path") {
         if (pathSourceId === null || pathTargetId !== null) {
           setPathSourceId(nodeId);
           setPathTargetId(null);
@@ -287,7 +344,7 @@ export default function App() {
       pathTargetId,
       runBlastQuery,
       runPathQuery,
-    ]
+    ],
   );
 
   const handleBlastDepthChange = useCallback(
@@ -297,11 +354,11 @@ export default function App() {
         void runBlastQuery(selectedRepoId, blast.target.id, nextDepth);
       }
     },
-    [selectedRepoId, blast, runBlastQuery]
+    [selectedRepoId, blast, runBlastQuery],
   );
 
   const handleTogglePlayWave = useCallback(() => {
-    if (!blast || maxObservedDepth === 0) return;
+    if (maxObservedDepth === 0) return;
     if (isPlayingWave) {
       setIsPlayingWave(false);
       setWaveStep(null);
@@ -309,7 +366,7 @@ export default function App() {
       setWaveStep(0);
       setIsPlayingWave(true);
     }
-  }, [blast, maxObservedDepth, isPlayingWave]);
+  }, [maxObservedDepth, isPlayingWave]);
 
   const handleSwapPath = useCallback(() => {
     if (
@@ -335,23 +392,24 @@ export default function App() {
     setError(null);
     try {
       const summary = await api.indexRepo(trimmed);
-      setRepoPathInput('');
+      setRepoPathInput("");
       await loadRepos(summary.id);
+      setGraphVersion((v) => v + 1);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to index repository'
+        err instanceof Error ? err.message : "Failed to index repository",
       );
     } finally {
       setIndexing(false);
     }
   }
 
-  // Apply active visual overlay via useMemo (zero layout recalculation)
   const { nodes: displayNodes, edges: displayEdges } = useMemo(
     () =>
       applyAnalysisOverlay(nodes, edges, {
         mode,
         blast,
+        diffBlast,
         waveStep,
         cycles,
         pathSourceId,
@@ -363,25 +421,32 @@ export default function App() {
       edges,
       mode,
       blast,
+      diffBlast,
       waveStep,
       cycles,
       pathSourceId,
       pathTargetId,
       pathResult,
-    ]
+    ],
   );
 
   const nodeLookup = useMemo(() => {
-    const map = new Map<number, GraphPayload['nodes'][number]>();
+    const map = new Map<number, GraphPayload["nodes"][number]>();
     if (graphPayload) {
       for (const n of graphPayload.nodes) map.set(n.id, n);
     }
     return map;
   }, [graphPayload]);
 
+  const switchMode = (nextMode: AnalysisMode) => {
+    setMode(nextMode);
+    setError(null);
+    setIsPlayingWave(false);
+    setWaveStep(null);
+  };
+
   return (
     <div className="flex h-screen w-screen flex-col bg-[#060913] text-slate-100">
-      {/* Top Glass Header */}
       <header className="z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-950/75 px-4 py-2.5 backdrop-blur-xl">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
@@ -400,14 +465,13 @@ export default function App() {
 
           <div className="h-6 w-px bg-slate-800" />
 
-          {/* Repository Selector */}
           <div className="flex items-center gap-2">
             <FolderGit2 className="h-4 w-4 text-slate-400" />
             <select
-              value={selectedRepoId ?? ''}
+              value={selectedRepoId ?? ""}
               onChange={(e) =>
                 setSelectedRepoId(
-                  e.target.value ? Number(e.target.value) : null
+                  e.target.value ? Number(e.target.value) : null,
                 )
               }
               disabled={repos.length === 0}
@@ -425,8 +489,11 @@ export default function App() {
             </select>
             <button
               type="button"
-              onClick={() => void loadRepos()}
-              title="Refresh repositories"
+              onClick={() => {
+                void loadRepos();
+                setGraphVersion((v) => v + 1);
+              }}
+              title="Refresh repositories & reload graph"
               className="rounded-lg border border-slate-700/80 bg-slate-900/80 p-1.5 text-slate-300 transition hover:border-cyan-400/50 hover:text-cyan-300"
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -439,47 +506,52 @@ export default function App() {
           <div className="flex items-center rounded-lg border border-slate-800 bg-slate-900/80 p-0.5 text-xs">
             <button
               type="button"
-              onClick={() => setMode('blast')}
+              onClick={() => switchMode("blast")}
               className={[
-                'flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition',
-                mode === 'blast'
-                  ? 'bg-cyan-500/20 text-cyan-200 shadow-[inset_0_0_0_1px_rgba(34,211,238,0.4)]'
-                  : 'text-slate-400 hover:text-slate-200',
-              ].join(' ')}
+                "flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition",
+                mode === "blast"
+                  ? "bg-cyan-500/20 text-cyan-200 shadow-[inset_0_0_0_1px_rgba(34,211,238,0.4)]"
+                  : "text-slate-400 hover:text-slate-200",
+              ].join(" ")}
             >
               <Radio className="h-3.5 w-3.5" />
               Ripple
             </button>
             <button
               type="button"
-              onClick={() => {
-                setMode('cycles');
-                setIsPlayingWave(false);
-                setWaveStep(null);
-              }}
+              onClick={() => switchMode("diff")}
               className={[
-                'flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition',
-                mode === 'cycles'
-                  ? 'bg-rose-500/20 text-rose-200 shadow-[inset_0_0_0_1px_rgba(244,63,94,0.45)]'
-                  : 'text-slate-400 hover:text-slate-200',
-              ].join(' ')}
+                "flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition",
+                mode === "diff"
+                  ? "bg-amber-500/20 text-amber-200 shadow-[inset_0_0_0_1px_rgba(251,191,36,0.45)]"
+                  : "text-slate-400 hover:text-slate-200",
+              ].join(" ")}
+            >
+              <GitPullRequest className="h-3.5 w-3.5" />
+              Diff Impact
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode("cycles")}
+              className={[
+                "flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition",
+                mode === "cycles"
+                  ? "bg-rose-500/20 text-rose-200 shadow-[inset_0_0_0_1px_rgba(244,63,94,0.45)]"
+                  : "text-slate-400 hover:text-slate-200",
+              ].join(" ")}
             >
               <Repeat className="h-3.5 w-3.5" />
               Cycles
             </button>
             <button
               type="button"
-              onClick={() => {
-                setMode('path');
-                setIsPlayingWave(false);
-                setWaveStep(null);
-              }}
+              onClick={() => switchMode("path")}
               className={[
-                'flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition',
-                mode === 'path'
-                  ? 'bg-emerald-500/20 text-emerald-200 shadow-[inset_0_0_0_1px_rgba(52,211,153,0.45)]'
-                  : 'text-slate-400 hover:text-slate-200',
-              ].join(' ')}
+                "flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition",
+                mode === "path"
+                  ? "bg-emerald-500/20 text-emerald-200 shadow-[inset_0_0_0_1px_rgba(52,211,153,0.45)]"
+                  : "text-slate-400 hover:text-slate-200",
+              ].join(" ")}
             >
               <Route className="h-3.5 w-3.5" />
               Trace Path
@@ -487,15 +559,17 @@ export default function App() {
           </div>
         </div>
 
-        {/* Index Repo Form + Layout Toggle */}
         <div className="flex items-center gap-2">
-          <form onSubmit={handleIndexSubmit} className="flex items-center gap-1.5">
+          <form
+            onSubmit={handleIndexSubmit}
+            className="flex items-center gap-1.5"
+          >
             <input
               type="text"
               value={repoPathInput}
               onChange={(e) => setRepoPathInput(e.target.value)}
               placeholder="C:\path\to\repository"
-              className="w-56 rounded-lg border border-slate-700/80 bg-slate-900/85 px-3 py-1.5 font-mono text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-cyan-400"
+              className="w-52 rounded-lg border border-slate-700/80 bg-slate-900/85 px-3 py-1.5 font-mono text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-cyan-400"
             />
             <button
               type="submit"
@@ -507,17 +581,17 @@ export default function App() {
               ) : (
                 <Plus className="h-3.5 w-3.5" />
               )}
-              {indexing ? 'Indexing...' : 'Index'}
+              {indexing ? "Indexing..." : "Index"}
             </button>
           </form>
 
           <button
             type="button"
-            onClick={() => setDirection((d) => (d === 'TB' ? 'LR' : 'TB'))}
+            onClick={() => setDirection((d) => (d === "TB" ? "LR" : "TB"))}
             title="Toggle graph orientation"
             className="flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 px-2.5 py-1.5 text-xs text-slate-300 transition hover:border-violet-400/50 hover:text-violet-300"
           >
-            {direction === 'TB' ? (
+            {direction === "TB" ? (
               <>
                 <ArrowDownUp className="h-3.5 w-3.5" /> TB
               </>
@@ -530,14 +604,12 @@ export default function App() {
         </div>
       </header>
 
-      {/* Error Banner */}
       {error && (
         <div className="border-b border-rose-500/30 bg-rose-950/50 px-4 py-2 text-xs text-rose-200">
           {error}
         </div>
       )}
 
-      {/* Main Graph Canvas */}
       <main className="relative flex-1">
         {loadingGraph && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px]">
@@ -548,7 +620,6 @@ export default function App() {
           </div>
         )}
 
-        {/* Top-Left Graph Stats + Live C++20 Latency Pill */}
         {graphPayload && (
           <div className="pointer-events-none absolute left-4 top-3 z-10 flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-3 rounded-lg border border-slate-800/90 bg-slate-900/75 px-3 py-1.5 font-mono text-[11px] text-slate-300 backdrop-blur-md">
@@ -571,9 +642,9 @@ export default function App() {
           </div>
         )}
 
-        {/* Top-Right Analysis & Ripple Simulator HUD */}
         {graphPayload && (
           <AnalysisHud
+            repoName={graphPayload.repo.name}
             mode={mode}
             blast={blast}
             blastMaxDepth={blastMaxDepth}
@@ -586,12 +657,25 @@ export default function App() {
               setWaveStep(null);
               setIsPlayingWave(false);
             }}
+            diffBlast={diffBlast}
+            diffBaseRef={diffBaseRef}
+            diffMaxDepth={diffMaxDepth}
+            loadingDiff={loadingDiff}
+            onDiffScan={(ref, depth) => {
+              if (selectedRepoId !== null) {
+                void runDiffBlastQuery(selectedRepoId, ref, depth);
+              }
+            }}
             cycles={cycles}
             pathSource={
-              pathSourceId !== null ? (nodeLookup.get(pathSourceId) ?? null) : null
+              pathSourceId !== null
+                ? (nodeLookup.get(pathSourceId) ?? null)
+                : null
             }
             pathTarget={
-              pathTargetId !== null ? (nodeLookup.get(pathTargetId) ?? null) : null
+              pathTargetId !== null
+                ? (nodeLookup.get(pathTargetId) ?? null)
+                : null
             }
             pathResult={pathResult}
             onSwapPath={handleSwapPath}
@@ -609,7 +693,7 @@ export default function App() {
               No call graph loaded yet
             </p>
             <p className="max-w-md text-xs text-slate-500">
-              Paste a local Python/C++ repository path in the top bar and click{' '}
+              Paste a local Python/C++ repository path in the top bar and click{" "}
               <span className="text-cyan-300">Index</span>, or select an already
               indexed repository.
             </p>
@@ -638,7 +722,7 @@ export default function App() {
             <MiniMap
               nodeColor={(n) =>
                 getMiniMapNodeColor(
-                  (n.data as SymbolNodeData | undefined)?.overlay?.kind
+                  (n.data as SymbolNodeData | undefined)?.overlay?.kind,
                 )
               }
               maskColor="rgba(6, 9, 19, 0.72)"

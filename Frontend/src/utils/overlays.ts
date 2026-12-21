@@ -8,14 +8,16 @@ import type {
 import type {
   BlastRadiusResponse,
   CycleReportResponse,
+  DiffBlastResponse,
   ShortestPathResponse,
 } from '../types/api';
 
-export type AnalysisMode = 'blast' | 'cycles' | 'path';
+export type AnalysisMode = 'blast' | 'diff' | 'cycles' | 'path';
 
 export interface OverlayInputs {
   mode: AnalysisMode;
   blast: BlastRadiusResponse | null;
+  diffBlast: DiffBlastResponse | null;
   waveStep: number | null;
   cycles: CycleReportResponse | null;
   pathSourceId: number | null;
@@ -72,15 +74,66 @@ function highlightEdge(edge: Edge, color: string, width = 2.5): Edge {
 }
 
 function blastHopColor(depth: number): string {
-  if (depth === 1) return '#fb7185'; // rose-400
-  if (depth === 2) return '#fb923c'; // orange-400
-  return '#fbbf24'; // amber-400
+  if (depth === 1) return '#fb7185';
+  if (depth === 2) return '#fb923c';
+  return '#fbbf24';
 }
 
 function blastHopKind(depth: number): NodeHighlightKind {
   if (depth === 1) return 'blast-1';
   if (depth === 2) return 'blast-2';
   return 'blast-3';
+}
+
+function applyRippleStyling(
+  nodes: SymbolFlowNode[],
+  edges: Edge[],
+  seedIds: Set<number>,
+  seedBadge: string,
+  affected: { node: { id: number }; depth: number }[],
+  waveStep: number | null
+): { nodes: SymbolFlowNode[]; edges: Edge[] } {
+  const visibleDepth = waveStep !== null ? waveStep : Number.POSITIVE_INFINITY;
+  const depthMap = new Map<number, number>();
+
+  for (const sid of seedIds) depthMap.set(sid, 0);
+  for (const item of affected) depthMap.set(item.node.id, item.depth);
+
+  const styledNodes = nodes.map((n) => {
+    const id = n.data.symbol.id;
+    const d = depthMap.get(id);
+    let overlay: NodeOverlay;
+
+    if (seedIds.has(id)) {
+      overlay = { kind: 'blast-target', badge: seedBadge };
+    } else if (d !== undefined && d <= visibleDepth) {
+      overlay = { kind: blastHopKind(d), badge: `HOP ${d}` };
+    } else {
+      overlay = { kind: 'dimmed' };
+    }
+
+    return { ...n, data: { ...n.data, overlay } };
+  });
+
+  const styledEdges = edges.map((e) => {
+    const callerId = Number(e.source);
+    const calleeId = Number(e.target);
+    const dCaller = depthMap.get(callerId);
+    const dCallee = depthMap.get(calleeId);
+
+    if (
+      dCaller !== undefined &&
+      dCallee !== undefined &&
+      dCaller >= 1 &&
+      dCaller <= visibleDepth &&
+      dCallee < dCaller
+    ) {
+      return highlightEdge(e, blastHopColor(dCaller), 2.6);
+    }
+    return dimEdge(e);
+  });
+
+  return { nodes: styledNodes, edges: styledEdges };
 }
 
 export function applyAnalysisOverlay(
@@ -91,6 +144,7 @@ export function applyAnalysisOverlay(
   const {
     mode,
     blast,
+    diffBlast,
     waveStep,
     cycles,
     pathSourceId,
@@ -98,53 +152,31 @@ export function applyAnalysisOverlay(
     pathResult,
   } = input;
 
-  // 1. BLAST RADIUS / RIPPLE SIMULATOR
+  // 1. SINGLE-NODE BLAST RADIUS
   if (mode === 'blast' && blast) {
-    const visibleDepth = waveStep !== null ? waveStep : Number.POSITIVE_INFINITY;
-    const depthMap = new Map<number, number>();
-    depthMap.set(blast.target.id, 0);
-    for (const item of blast.affected) {
-      depthMap.set(item.node.id, item.depth);
-    }
-
-    const styledNodes = nodes.map((n) => {
-      const id = n.data.symbol.id;
-      const d = depthMap.get(id);
-      let overlay: NodeOverlay;
-
-      if (id === blast.target.id) {
-        overlay = { kind: 'blast-target', badge: 'MODIFIED' };
-      } else if (d !== undefined && d <= visibleDepth) {
-        overlay = { kind: blastHopKind(d), badge: `HOP ${d}` };
-      } else {
-        overlay = { kind: 'dimmed' };
-      }
-
-      return { ...n, data: { ...n.data, overlay } };
-    });
-
-    const styledEdges = edges.map((e) => {
-      const callerId = Number(e.source);
-      const calleeId = Number(e.target);
-      const dCaller = depthMap.get(callerId);
-      const dCallee = depthMap.get(calleeId);
-
-      if (
-        dCaller !== undefined &&
-        dCallee !== undefined &&
-        dCaller >= 1 &&
-        dCaller <= visibleDepth &&
-        dCallee < dCaller
-      ) {
-        return highlightEdge(e, blastHopColor(dCaller), 2.6);
-      }
-      return dimEdge(e);
-    });
-
-    return { nodes: styledNodes, edges: styledEdges };
+    return applyRippleStyling(
+      nodes,
+      edges,
+      new Set([blast.target.id]),
+      'MODIFIED',
+      blast.affected,
+      waveStep
+    );
   }
 
-  // 2. CIRCULAR DEPENDENCIES (TARJAN SCC)
+  // 2. GIT DIFF MULTI-SOURCE BLAST RADIUS
+  if (mode === 'diff' && diffBlast && diffBlast.modified_symbols.length > 0) {
+    return applyRippleStyling(
+      nodes,
+      edges,
+      new Set(diffBlast.modified_symbols.map((s) => s.id)),
+      'DIFF',
+      diffBlast.affected,
+      waveStep
+    );
+  }
+
+  // 3. CIRCULAR DEPENDENCIES (TARJAN SCC)
   if (mode === 'cycles' && cycles) {
     const hasAny =
       cycles.circular_dependency_count > 0 || cycles.self_recursive_count > 0;
@@ -203,7 +235,7 @@ export function applyAnalysisOverlay(
     return { nodes: styledNodes, edges: styledEdges };
   }
 
-  // 3. SHORTEST CALL-PATH TRACER
+  // 4. SHORTEST CALL-PATH TRACER
   if (mode === 'path' && (pathSourceId !== null || pathResult !== null)) {
     const stepByNode = new Map<number, number>();
     const pathEdgeKeys = new Set<string>();
@@ -248,7 +280,6 @@ export function applyAnalysisOverlay(
     return { nodes: styledNodes, edges: styledEdges };
   }
 
-  // DEFAULT UNFILTERED GRAPH
   return {
     nodes: nodes.map((n) => ({
       ...n,

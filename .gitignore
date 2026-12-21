@@ -9,3 +9,5 @@ __pycache__/
 node_modules/
 graph_dump.json
 *.so
+
+.vscode/

@@ -1,5 +1,6 @@
 import type {
   BlastRadiusResponse,
+  DiffBlastResponse,
   CodeSnippetResponse,
   CycleReportResponse,
   GraphPayload,
@@ -57,6 +58,11 @@ export const api = {
       `/api/repos/${repoId}/blast-radius/${nodeId}?max_depth=${maxDepth}`
     ),
 
+  getDiffBlast: (repoId: number, baseRef = 'HEAD', maxDepth = -1) =>
+    request<DiffBlastResponse>(
+      `/api/repos/${repoId}/diff-blast?base_ref=${encodeURIComponent(baseRef)}&max_depth=${maxDepth}`
+    ),
+  
   getCycles: (repoId: number) =>
     request<CycleReportResponse>(`/api/repos/${repoId}/cycles`),
 
