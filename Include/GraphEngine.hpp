@@ -45,7 +45,7 @@ public:
     // Unweighted BFS on Reverse CSR: returns all transitive callers of target_id and their distance.
     // max_depth < 0 all the callers; max_depth == 0 returns empty.
     ImpactResult compute_blast_radius(int target_id, int max_depth = -1) const;
-
+    ImpactResult compute_multi_blast_radius(const std::vector<int>& target_ids, int max_depth = -1) const;
     // Iterative Tarjan's SCC over forward CSR, separating multi-node cycles from self-loops.
     CycleReport find_dependency_cycles() const;
 
