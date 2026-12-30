@@ -44,9 +44,9 @@ const OVERLAY_CARD_STYLES: Record<NodeHighlightKind, string> = {
   'blast-1':
     'border-rose-400 bg-rose-950/65 ring-2 ring-rose-500/35 shadow-[0_0_24px_rgba(244,63,94,0.35)]',
   'blast-2':
-    'border-orange-400 bg-orange-950/60 ring-2 ring-orange-500/30 shadow-[0_0_22px_rgba(251,146,60,0.3)]',
+    'border-yellow-400 bg-yellow-950/60 ring-2 ring-yellow-400/35 shadow-[0_0_22px_rgba(250,204,21,0.3)]',
   'blast-3':
-    'border-amber-400 bg-amber-950/55 ring-1 ring-amber-400/35 shadow-[0_0_18px_rgba(251,191,36,0.25)]',
+    'border-violet-400 bg-violet-950/60 ring-2 ring-violet-400/35 shadow-[0_0_20px_rgba(167,139,250,0.3)]',
   cycle:
     'border-rose-500 bg-rose-950/70 ring-2 ring-rose-500/35 shadow-[0_0_24px_rgba(244,63,94,0.35)]',
   'self-recursive':
@@ -64,8 +64,8 @@ const OVERLAY_BADGE_STYLES: Record<NodeHighlightKind, string> = {
   dimmed: '',
   'blast-target': 'bg-cyan-400/20 text-cyan-200 border-cyan-400/50',
   'blast-1': 'bg-rose-500/25 text-rose-200 border-rose-400/50',
-  'blast-2': 'bg-orange-500/25 text-orange-200 border-orange-400/50',
-  'blast-3': 'bg-amber-500/25 text-amber-200 border-amber-400/50',
+  'blast-2': 'bg-yellow-400/25 text-yellow-200 border-yellow-400/50',
+  'blast-3': 'bg-violet-500/25 text-violet-200 border-violet-400/50',
   cycle: 'bg-rose-500/25 text-rose-200 border-rose-400/50',
   'self-recursive': 'bg-violet-500/25 text-violet-200 border-violet-400/50',
   'path-source': 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50',

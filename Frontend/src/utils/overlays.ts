@@ -76,8 +76,8 @@ function highlightEdge(edge: Edge, color: string, width = 2.5): Edge {
 
 function blastHopColor(depth: number): string {
   if (depth === 1) return '#fb7185';
-  if (depth === 2) return '#fb923c';
-  return '#fbbf24';
+  if (depth === 2) return '#facc15';
+  return '#a78bfa';
 }
 
 function blastHopKind(depth: number): NodeHighlightKind {
@@ -318,9 +318,9 @@ export function getMiniMapNodeColor(kind?: NodeHighlightKind): string {
     case 'cycle':
       return '#f43f5e';
     case 'blast-2':
-      return '#fb923c';
+      return '#facc15';
     case 'blast-3':
-      return '#fbbf24';
+      return '#a78bfa';
     case 'path-step':
       return '#34d399';
     case 'path-target':

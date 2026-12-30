@@ -174,10 +174,10 @@ export function AnalysisHud({
           <span className="rounded border border-rose-400/35 bg-rose-500/15 px-1.5 py-0.5 text-rose-200">
             Hop 1: {hop1}
           </span>
-          <span className="rounded border border-orange-400/35 bg-orange-500/15 px-1.5 py-0.5 text-orange-200">
+          <span className="rounded border border-yellow-400/35 bg-yellow-500/15 px-1.5 py-0.5 text-yellow-200">
             Hop 2: {hop2}
           </span>
-          <span className="rounded border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 text-amber-200">
+          <span className="rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 text-violet-200">
             Hop 3+: {hop3Plus}
           </span>
         </div>
@@ -392,10 +392,10 @@ export function AnalysisHud({
               <span className="rounded border border-rose-400/35 bg-rose-500/15 px-1.5 py-0.5 text-rose-200">
                 Hop 1: {hop1}
               </span>
-              <span className="rounded border border-orange-400/35 bg-orange-500/15 px-1.5 py-0.5 text-orange-200">
+              <span className="rounded border border-yellow-400/35 bg-yellow-500/15 px-1.5 py-0.5 text-yellow-200">
                 Hop 2: {hop2}
               </span>
-              <span className="rounded border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 text-amber-200">
+              <span className="rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 text-violet-200">
                 Hop 3+: {hop3Plus}
               </span>
             </div>
@@ -410,7 +410,7 @@ export function AnalysisHud({
                   className="truncate font-mono text-[11px] text-slate-200"
                   title={`${sym.qualified_name} (${sym.file_path}:${sym.start_line})`}
                 >
-                  • {sym.name}{" "}
+                  - {sym.name}{" "}
                   <span className="text-slate-500">
                     ({sym.file_path.split("/").slice(-1)[0]})
                   </span>
